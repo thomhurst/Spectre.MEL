@@ -12,7 +12,7 @@ For each item, acquire its lock (`issue-<N>` or `pr-<N>`) and skip it when `acqu
 
 - Close an issue that `origin/main` already implements, or that another issue or PR supersedes. Name the commit, PR, or issue in the closing comment.
 - Rewrite the body of an issue that no longer matches the code, so that it describes only the remaining work and has acceptance criteria.
-- Add missing native sub-issue and `blocked_by` links; remove links to closed or unrelated items.
+- Add missing native sub-issue and `blocked_by` links; remove links to closed or unrelated items. Native sub-issue links are the only record of a parent's children: never copy a remaining-work or child list into its body, so a child closing needs no parent edit.
 - When open issues overlap or touch similar functionality, name the others as `#N` in each issue body (`Bundle with #N: <shared code or cause>`), so the unit that claims one can deliver them in one PR. Use `blocked_by` only for a real prerequisite. Close true duplicates instead.
 - Remove `on-hold` when its condition is met (the release shipped, the run completed). Remove `in-progress` when no open PR, lock holder, or branch backs it.
 - For `needs-human`, check whether a comment since the label was added answers the question. When it does, apply the answer, remove the label, and say so.
@@ -25,7 +25,7 @@ Make only changes the evidence supports, and keep comments short. Do not impleme
 
 When the prompt says fewer than five issues can be claimed now, also file up to three new issues using the discovery sources below.
 
-End a driver triage unit with `RESULT: triaged: <summary>; audited #12 #15; skipped #18`. List every assigned ID exactly once in the two groups, separated by spaces. Use `none` for an empty group. Include edited IDs and skip reasons in the summary. Only explicitly confirmed audits advance. A missing, malformed or contradictory partition confirms none. An unchanged external hold needs no status-only comment or dated edit.
+End a driver triage unit with `RESULT: triaged: <summary>; audited #12 #15; skipped #18`. List every assigned ID exactly once in the two groups, separated by spaces. Use `none` for an empty group. Include edited IDs and skip reasons in the summary. Only explicitly confirmed audits advance; a skipped item returns once its lock is released. A missing, malformed or contradictory partition confirms none. An unchanged external hold needs no status-only comment or dated edit.
 
 ## Discovery
 

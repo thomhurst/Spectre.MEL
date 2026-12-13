@@ -21,7 +21,6 @@ function Get-Candidates { $script:item }
 function Get-Deferrals { @{} }
 function Get-ReferenceStates { @{} }
 function Get-CurrentFingerprint { $script:fresh }
-function Get-DeferralNote {}
 function Invoke-Locks($Arguments) {
     $script:lockCalls += $Arguments[0]
     @{ ExitCode = 0; Output = '' }
@@ -68,9 +67,10 @@ foreach ($suffix in 'skipped #2 (locked)', 'audited #1; skipped #2', 'audited #1
         if ((Split-Deferral $script:records[$entry.LockName][4]).Count -ne 3) { throw "Unconfirmed audit advanced for $suffix" }
     }
 }
+$script:records = @{}
 Save-TriageAudits $entries 'triaged: no changes; audited #1 #3; skipped #2'
 if ($script:records['audit-1'][-1] -ne 8 * 86400) { throw 'The weekly parked audit needs a day of retention beyond its due date.' }
-if ((Split-Deferral $script:records['audit-2'][4]).Count -ne 3) { throw 'Peer contention cannot count as a completed audit.' }
+if ($script:records.ContainsKey('audit-2')) { throw 'A lock-skipped item must stay due until its lock is released.' }
 if ($script:records['audit-3'][-1] -ne 91 * 86400) { throw 'A 90-day audit needs 91 days of retention.' }
 
 $summary = [pscustomobject]@{ id = 'summary'; body = 'Review pending'; createdAt = '2026-12-01T00:00:00Z' }
@@ -106,6 +106,10 @@ try {
     $requestTime = $stopFile.LastWriteTimeUtc
     if (-not (Test-StopRequested $stopFile $requestTime.AddMinutes(-1))) { throw 'An active worker missed the stop request.' }
     if (Test-StopRequested $stopFile $requestTime.AddMinutes(1)) { throw 'A new worker consumed an old stop request.' }
+    $stopFile.LastWriteTimeUtc = [datetime]::UtcNow.AddHours(-1)
+    $workerStart = [datetime]::UtcNow.AddMinutes(-1)
+    Request-LoopStop $stopFile.FullName
+    if (-not (Test-StopRequested $stopFile $workerStart)) { throw '-Stop must stop every running worker.' }
 }
 finally { Remove-Item -LiteralPath $stopFile }
 
@@ -113,13 +117,82 @@ if (((Get-ReasonReferences 'blocked by #12; run #45983690868' 7) -join ',') -ne 
     throw 'Workflow run IDs must not become issue references.'
 }
 
-Write-Host 'Issue/PR loop dispatch tests passed.'
-
 function Assert-Equal($Actual, $Expected, [string]$Message) {
     if (($Actual | ConvertTo-Json -Compress -Depth 10) -ne ($Expected | ConvertTo-Json -Compress -Depth 10)) {
         throw "$Message. Expected '$Expected', got '$Actual'."
     }
 }
+
+# A child closing is no new evidence for its parent; a new child, or the last one closing, is.
+$parent = [pscustomobject]@{ lastEditedAt = 'e'; labels = @{ nodes = @() }; assignees = @{ nodes = @() }
+    comments = @{ nodes = @() }; closedByPullRequestsReferences = @{ nodes = @() }
+    issueDependenciesSummary = @{ blockedBy = 0 }; subIssuesSummary = @{ total = 2; completed = 0 } }
+$before = Get-IssueFingerprint $parent
+$parent.subIssuesSummary = @{ total = 2; completed = 1 }
+Assert-Equal (Get-IssueFingerprint $parent) $before 'A child closing must not make its parent due again'
+$parent.subIssuesSummary = @{ total = 2; completed = 2 }
+Assert-Equal ((Get-IssueFingerprint $parent) -ne $before) $true 'The last child closing must make its parent due again'
+$before = Get-IssueFingerprint $parent
+$parent.subIssuesSummary = @{ total = 3; completed = 2 }
+Assert-Equal ((Get-IssueFingerprint $parent) -ne $before) $true 'A new child must make its parent due again'
+
+# An open PR on an issue's branch owns that issue's work even when it does not close it.
+$script:lastPrs = @([pscustomobject]@{ number = 31; headRefName = 'issue-30-partial' })
+$noClosingPr = @{ nodes = @() }
+Assert-Equal (Test-HasOpenPr ([pscustomobject]@{ number = 30; closedByPullRequestsReferences = $noClosingPr })) $true 'An issue whose branch has an open PR is worked under the PR'
+Assert-Equal (Test-HasOpenPr ([pscustomobject]@{ number = 3; closedByPullRequestsReferences = $noClosingPr })) $false 'Another issue number must not match the branch'
+$script:lastPrs = @()
+
+# A deferral keeps its reason in its own record, so the next unit sees it only while the
+# item is unchanged; any other result drops the record.
+$script:item = New-Candidate 'issue' 50 6 'changed' $false
+function Get-Deferrals { @{ 'issue-50' = 'old|until=1|n=1|reason=deferred #50 [human]: a | b' } }
+function Invoke-Locks($Arguments) { $script:lockCalls += , $Arguments; @{ ExitCode = 0; Output = '' } }
+Assert-Equal (Select-Item).PreviousReason $null 'A changed item must not receive a stale deferral reason'
+$script:item = New-Candidate 'issue' 50 6 'old' $false
+Assert-Equal (Select-Item).PreviousReason 'deferred #50 [human]: a | b' 'An unchanged item must receive its deferral reason'
+function Get-Deferrals { @{} }
+$DeferSeconds = 21600
+$MaxDeferSeconds = 259200
+$deferCategories = @('human', 'upstream', 'credentials', 'locked')
+$script:fresh = 'fp'
+$script:lockCalls = @()
+Save-UnitOutcome $script:item "deferred #50 [human]: needs `"a`"`n decision"
+$recorded = Split-Deferral $script:lockCalls[-1][4]
+Assert-Equal @($script:lockCalls[-1][0], $recorded.Fingerprint, $recorded.Reason) @('defer', 'fp', "deferred #50 [human]: needs 'a' decision") 'A deferral records its reason with its fingerprint'
+function Get-Deferrals { @{ 'issue-50' = 'fp|until=1|n=2|reason=deferred #50 [human]: earlier' } }
+$script:lockCalls = @()
+Save-UnitOutcome $script:item ''
+Assert-Equal (Split-Deferral $script:lockCalls[-1][4]).Reason 'deferred #50 [human]: earlier' 'A crash says nothing about the item, so it keeps the earlier reason'
+$script:fresh = 'moved'
+Save-UnitOutcome $script:item ''
+Assert-Equal (Split-Deferral $script:lockCalls[-1][4]).Reason $null 'A crash on a changed item must not carry a stale reason'
+$script:fresh = 'fp'
+function Get-Deferrals { @{} }
+$script:lockCalls = @()
+Save-UnitOutcome $script:item 'opened #60 closing #61'
+Assert-Equal @($script:lockCalls | ForEach-Object { $_ -join ' ' }) @('undefer -LockName issue-50') 'Progress must drop the deferral and its reason'
+Assert-Equal (Get-DeferCategory 'deferred #50 [human]: x') 'human' 'A deferral names its category'
+
+# A later run of the same workflow on the same head supersedes the reported run, so a wait
+# follows the newest such run.
+$script:runs = @{ 'view 111' = '{"headSha":"abc","workflowDatabaseId":9}'; 'list abc 9' = '[{"status":"in_progress"}]' }
+function gh {
+    $global:LASTEXITCODE = 0
+    $key = if ($args[1] -eq 'view') { "view $($args[2])" } else { "list $($args[$args.IndexOf('--commit') + 1]) $($args[$args.IndexOf('--workflow') + 1])" }
+    if (-not $script:runs.ContainsKey($key)) { $global:LASTEXITCODE = 1; return }
+    $script:runs[$key]
+}
+$runCompleted = @{}
+Assert-Equal (Test-RunCompleted '111') $false 'A wait on a cancelled run must follow the newest run for its head'
+$script:runs['list abc 9'] = '[{"status":"completed"}]'
+$runCompleted = @{}
+Assert-Equal (Test-RunCompleted '111') $true 'A wait ends when the newest run for its head completes'
+$runCompleted = @{}
+Assert-Equal (Test-RunCompleted '404') $true 'A run that cannot be read cannot be waited on'
+Remove-Item Function:gh
+
+Write-Host 'Issue/PR loop dispatch tests passed.'
 
 
 function Invoke-Locks($Arguments) { @{ ExitCode = 0; Output = $script:busy } }
@@ -149,6 +222,12 @@ try {
     Assert-Equal $rows[0].closingIssue 45 'Identify the actual child'
     Assert-Equal $rows[0].usage.input_tokens 30 'Preserve provider usage'
     Assert-Equal $rows[1].deliveryPr $null 'An issue waiting on a workflow is not a PR'
+    $automatedReviewers = @('github-actions', 'chatgpt-codex-connector', 'coderabbitai', 'greptile-apps')
+    $script:lastPrs = @([pscustomobject]@{ number = 77; headRefOid = 'h'
+            reviews = @(@{ author = @{ login = 'chatgpt-codex-connector' } }, @{ author = @{ login = 'coderabbitai' } })
+            comments = @(@{ author = @{ login = 'github-actions' } }, @{ author = @{ login = 'author' } }) })
+    Write-UnitRecord 'c' (New-Candidate 'pr' 77 2 'abc' $false) 'pushed fixes to #77: x' '' 0 5
+    Assert-Equal @(Get-LoopRecords $unitsFile)[2].reviewRounds 3 'Review rounds count every automated reviewer'
     $scriptDir = New-Item -ItemType Directory -Path (Join-Path $fixture 'scripts')
     $sweep = Join-Path $scriptDir 'sweep.ps1'
     $log = Join-Path $fixture 'sweep.log'

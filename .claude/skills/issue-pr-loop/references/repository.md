@@ -29,6 +29,7 @@ The shared files describe more than this repository has. These lines win over th
 
 - **No draft lifecycle.** Wherever `SKILL.md` or `references/recovery.md` says draft PR or draft review lifecycle, including recovery and stranded-branch PRs, open the PR ready for review and follow [PR review lifecycle](#pr-review-lifecycle).
 - **No `scripts/Enable-AutoMerge.ps1`.** Never arm auto-merge; see [Merge gate](#merge-gate).
+- **Unverified criterion.** Where `SKILL.md` keeps a PR with an unverifiable acceptance criterion draft, open it ready, record the criterion as unverified in the body, and do not merge it.
 - **No `scripts/WorktreeLifecycle.md`.** [Worktrees](#worktrees) covers preservation and crash behavior.
 - **`release` keeps the checkout.** `scripts/AgentLocks.ps1 release` only frees the lock. `scripts/Merge-Pr.ps1` and `scripts/Remove-MergedWorktrees.ps1` remove worktrees.
 - **No priority tiers.** There are no `priority:*` or `ci` labels, so every issue is in the `priority:medium` tier. `scripts/Start-IssuePrLoop.ps1` does not rank by tier: after parents whose sub-issues are all closed, it takes issues that block the most others, then those with the fewest comments.
@@ -45,7 +46,14 @@ This repository has no draft review lifecycle. Open every PR ready for review wi
 - `claude-review` skips `dependabot[bot]` PRs and `renovate/*` branches, so they get no review cycle.
 - A new PR needs no reviewer request, and no approval is required. Findings from any other review app are review surfaces like any other.
 
-Automated review rounds (rework budget): `gh api --paginate "repos/{owner}/{repo}/issues/<N>/comments" --jq '.[] | select(.user.login == "github-actions[bot]") | .id' | wc -l`.
+Automated review rounds (rework budget): every review and PR conversation comment from an automated reviewer: the `claude-review` workflow (`github-actions[bot]`), Codex (`chatgpt-codex-connector[bot]`), CodeRabbit (`coderabbitai[bot]`) or Greptile (`greptile-apps[bot]`); any of them can post a round either way:
+
+```bash
+{ gh api --paginate "repos/{owner}/{repo}/pulls/<N>/reviews" --jq '.[] | select(.user.login | IN("github-actions[bot]", "chatgpt-codex-connector[bot]", "coderabbitai[bot]", "greptile-apps[bot]")) | .id'
+  gh api --paginate "repos/{owner}/{repo}/issues/<N>/comments" --jq '.[] | select(.user.login | IN("github-actions[bot]", "chatgpt-codex-connector[bot]", "coderabbitai[bot]", "greptile-apps[bot]")) | .id'; } | wc -l
+```
+
+Ports between CI renderers: before porting a feature from one renderer in `Ci/Renderers/` to another, list every capability, option and output form the source renderer has for it in the PR body, and check each off for the target before the first push.
 
 Draft CI: `.github/workflows/ci.yml` has no draft filter, so CI runs on drafts.
 
