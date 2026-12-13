@@ -1,5 +1,7 @@
 # Spectre.MEL
 
+Under the PR lock run `pwsh scripts/Read-PrFeedback.ps1 -Pr <N>` for paginated review bodies, inline comments, PR conversation, thread state and the head. A failed read leaves inspection incomplete. Read every finding and apply this repository’s reviewer, evidence and disposition rules. A snapshot identifies feedback and conveys no approval.
+
 Read [AGENTS.md](../../../../AGENTS.md) for architecture, test commands, and configure-once invariants.
 
 - Every local .NET command uses `scripts/Invoke-AgentDotNet.ps1`. Invoke it in-process in PowerShell (`& scripts/Invoke-AgentDotNet.ps1 -DotNetArguments @('build')`) so array arguments bind correctly. Allow the outer timeout at least 30 seconds beyond the guard. Exit 124/137 means a validation limit; report it and defer to CI rather than raising limits.
