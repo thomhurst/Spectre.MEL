@@ -13,6 +13,9 @@ jobs:
   build:
     name: build & test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      pull-requests: write # TUnit publishes its HTML report to the pull request
     strategy:
       fail-fast: false
       matrix:
@@ -32,6 +35,8 @@ jobs:
         run: dotnet build --configuration Release --no-restore
 
       - name: Test
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: dotnet run --project tests/MEL.Spectre.Tests/MEL.Spectre.Tests.csproj --configuration Release --no-build -- --treenode-filter "/**" --report-trx
 
       - name: Pack
